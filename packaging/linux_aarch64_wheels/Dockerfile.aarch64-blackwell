@@ -1,0 +1,72 @@
+# Dockerfile for building PyTorch3D wheel on aarch64 with Blackwell GB10 GPU
+# Target: Python 3.12, CUDA 13.0, PyTorch 2.9.0, aarch64 architecture
+# GPU: NVIDIA Blackwell GB10 (sm_100)
+
+FROM nvcr.io/nvidia/cuda:13.0.1-devel-ubuntu24.04 AS base
+
+# Prevent interactive prompts during package installation
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Install system dependencies
+RUN apt-get update && apt-get install -y \
+    python3.12 \
+    python3.12-dev \
+    python3.12-venv \
+    python3-pip \
+    git \
+    wget \
+    curl \
+    ninja-build \
+    build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+# Set Python 3.12 as default python3
+RUN update-alternatives --install /usr/bin/python3 python3 /usr/bin/python3.12 1 && \
+    update-alternatives --install /usr/bin/python python /usr/bin/python3.12 1
+
+# Install PyTorch 2.9.1 with CUDA 13.0 support for aarch64
+# Use --break-system-packages for Ubuntu 24.04
+RUN pip3 install --no-cache-dir --break-system-packages \
+    torch==2.9.1 \
+    torchvision \
+    iopath \
+    numpy \
+    --extra-index-url https://download.pytorch.org/whl/cu130
+
+# Verify PyTorch installation and CUDA support
+RUN python3 -c "import torch; print(f'PyTorch version: {torch.__version__}'); \
+    print(f'CUDA available: {torch.cuda.is_available()}'); \
+    print(f'CUDA version: {torch.version.cuda if torch.cuda.is_available() else \"N/A\"}')"
+
+# Set build environment variables
+ENV FORCE_CUDA=1
+ENV CUDA_HOME=/usr/local/cuda
+ENV MAX_JOBS=8
+ENV PYTORCH3D_NO_NINJA=0
+
+# Critical: Set CUDA architecture list for Blackwell and newer GPUs
+# PyTorch will automatically generate both binary (sm_XX) and PTX (compute_XX) for forward compatibility
+# sm_80: Ampere (A100), sm_86: Ampere (RTX 30xx), sm_89: Ada Lovelace (RTX 40xx, L4, L40)
+# sm_90: Hopper (H100), sm_100: Blackwell (GB100/GB10), sm_110: CC 11.0, sm_120: CC 12.0
+ENV TORCH_CUDA_ARCH_LIST="8.0;8.6;8.9;9.0;10.0;11.0;12.0"
+
+# Fix Pulsar template linking without full relocatable device code
+# -rdc=false: No relocatable device code (default, but explicit)
+# -static-global-template-stub=false: Allow template linking across compilation units
+ENV NVCC_FLAGS="-rdc=false -static-global-template-stub=false"
+
+# Set working directory (will be mounted)
+WORKDIR /workspace/pytorch3d
+
+# Default command: provide usage instructions
+CMD ["bash", "-c", "echo 'PyTorch3D Build Environment Ready!' && \
+     echo 'PyTorch version:' && python3 -c 'import torch; print(torch.__version__)' && \
+     echo '' && \
+     echo 'To build the wheel, run:' && \
+     echo '  python3 setup.py bdist_wheel' && \
+     echo '' && \
+     echo 'Or for a clean build:' && \
+     echo '  python3 setup.py clean && python3 setup.py bdist_wheel' && \
+     echo '' && \
+     echo 'Wheel will be output to: ./dist/' && \
+     exec bash"]
